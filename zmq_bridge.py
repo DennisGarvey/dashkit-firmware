@@ -228,12 +228,14 @@ class UsbStream:
         records[0] = self.append(records[0])
         for wire in records:
             if self.discarding or len(wire) > MAX_ENCODED:
-                self.invalid += 1
+                if self.session_ready or self.last_activity is not None:
+                    self.invalid += 1
                 self.discarding = False
             elif wire:
                 record = decode(wire)
                 if record is None:
-                    self.invalid += 1
+                    if self.session_ready or self.last_activity is not None:
+                        self.invalid += 1
                 else:
                     frame = self.accept(record, firmware_log)
                     if frame is not None:
@@ -727,6 +729,7 @@ def run(args):
                             if stream.session_ready:
                                 try:
                                     usb.write(session_control(stream.session_id, SESSION_STOP))
+                                    usb.flush()
                                 except (serial.SerialException, OSError):
                                     pass
                             raise

@@ -108,9 +108,13 @@ ID. Byte 20 holds the opcode. Decoded length is 23 bytes.
 Use a fresh random nonzero ID when opening a session. Retry START every
 500 ms until READY arrives with the same ID, then send KEEPALIVE every
 second. After 2.5 seconds without valid stream activity in a ready session,
-restart with a fresh ID. For compatibility with older firmware that streams
-without a handshake, accept incoming frames and defer START retries while
-frame or status records keep arriving.
+restart with a fresh ID. When no capture session is active, firmware may
+emit plain-text serial logs on the same USB serial port, upgrading to framed
+v1 records on START/READY and returning to plain-text output on STOP or
+session expiry; hosts should ignore non-session bytes received before READY.
+For compatibility with older firmware that streams without a handshake,
+accept incoming frames and defer START retries while frame or status records
+keep arriving.
 
 ### Firmware log (13), device to host, optional
 

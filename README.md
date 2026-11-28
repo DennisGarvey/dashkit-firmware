@@ -15,11 +15,11 @@ and published at least one nanosecond apart for upstream Cabana.
 
 ## Compatible firmware
 
-These firmware branches support [Custom USB Serial v1](PROTOCOL.md). Use the branch's capture-enabled build configuration.
+These firmware branches support [Custom USB Serial v1](PROTOCOL.md) out of the box with their default build configuration:
 
-- **`usb-rx-stock-featureset`** streams CAN frames, utilization, and firmware logs while keeping the standard DashKit features. Use the `sdkconfig.ble-usb` profile. [Firmware branch](https://github.com/DennisGarvey/dashkit-firmware/tree/usb-rx-stock-featureset)
-- **`usb-rx-only`** streams CAN frames and utilization in listen-only mode. Use the `sdkconfig.capture` profile. [Firmware branch](https://github.com/DennisGarvey/dashkit-firmware/tree/usb-rx-only)
-- **`usb-tx`** also streams CAN frames and utilization. Its `sdkconfig.capture` profile works with the bridge, which forwards received frames only. [Firmware branch](https://github.com/DennisGarvey/dashkit-firmware/tree/usb-tx)
+- **`usb-rx-stock-featureset`** keeps the standard DashKit features, emits plain-text serial logs when idle, and upgrades to framed CAN frames, utilization, and firmware logs when a session starts. [Firmware branch](https://github.com/DennisGarvey/dashkit-firmware/tree/usb-rx-stock-featureset)
+- **`usb-rx-only`** streams CAN frames and utilization in listen-only mode. [Firmware branch](https://github.com/DennisGarvey/dashkit-firmware/tree/usb-rx-only)
+- **`usb-tx`** also streams CAN frames and utilization (the bridge forwards received frames only). [Firmware branch](https://github.com/DennisGarvey/dashkit-firmware/tree/usb-tx)
 
 The `usb-rx-stock-featureset` build is the one that sends firmware logs. The standard `main` build does not include this USB capture protocol.
 
