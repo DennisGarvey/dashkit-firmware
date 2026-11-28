@@ -1,5 +1,5 @@
-#include "usb_capture.h"
-#include "capture_protocol.h"
+#include "usb_serial.h"
+#include "usb_protocol.h"
 #include "board.h"
 #include <stdatomic.h>
 
@@ -35,7 +35,7 @@ static atomic_uint s_spi_bits[2];
 static uint32_t s_serial_bytes;
 static uint32_t s_can_nominal_bits[2], s_can_data_bits[2];
 
-void usb_capture_account_spi(uint8_t bus_id, uint32_t clock_bits)
+void usb_serial_account_spi(uint8_t bus_id, uint32_t clock_bits)
 {
     if (bus_id < 2) atomic_fetch_add_explicit(&s_spi_bits[bus_id], clock_bits, memory_order_relaxed);
 }
@@ -61,7 +61,7 @@ static void account_can_frame(uint8_t bus, const can_frame_t *frame)
     s_can_data_bits[bus] += data;
 }
 
-void usb_capture_overflow(uint8_t bus_id)
+void usb_serial_overflow(uint8_t bus_id)
 {
     if (bus_id > 1) return;
     portENTER_CRITICAL(&s_lock);
@@ -69,7 +69,7 @@ void usb_capture_overflow(uint8_t bus_id)
     portEXIT_CRITICAL(&s_lock);
 }
 
-void usb_capture_submit(const can_tagged_frame_t *frame)
+void usb_serial_submit(const can_tagged_frame_t *frame)
 {
     if (!s_queue || frame->bus_id > 1) return;
     const uint32_t generation = atomic_load_explicit(&s_capture_generation, memory_order_relaxed);
@@ -293,7 +293,7 @@ static void capture_task(void *arg)
     }
 }
 
-esp_err_t usb_capture_init(void)
+esp_err_t usb_serial_init(void)
 {
     usb_serial_jtag_driver_config_t config = {
         .tx_buffer_size = 16384,

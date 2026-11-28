@@ -1,5 +1,5 @@
 #include "can_manager.h"
-#include "usb_capture.h"
+#include "usb_serial.h"
 #include "esp_log.h"
 
 static const char *TAG = "can_mgr";
@@ -11,12 +11,12 @@ static int              s_iface_count = 0;
 static void on_frame_received(const can_tagged_frame_t *frame, void *user_ctx)
 {
     (void)user_ctx;
-    usb_capture_submit(frame);
+    usb_serial_submit(frame);
 }
 
 esp_err_t can_manager_init(void)
 {
-    return usb_capture_init();
+    return usb_serial_init();
 }
 
 esp_err_t can_manager_add_interface(can_interface_t *iface)

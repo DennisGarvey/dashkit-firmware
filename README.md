@@ -48,7 +48,7 @@ both console outputs so diagnostic text does not share the binary USB stream.
 
 USB Serial/JTAG streams COBS-delimited records with CRC16-CCITT, a boot identifier,
 per-bus sequence numbers, 64-bit controller receive timestamps in device-uptime microseconds, and CAN flags. The
-format is defined in `main/capture/capture_protocol.h`. A separate USB task drains
+format is defined in `main/usb/usb_protocol.h`. A separate USB task drains
 a 1,024-frame queue without blocking the CAN receive tasks, batching records into
 full USB transfers. The capture profile uses the 240 MHz CPU setting, performance
 compiler optimization and DMA-aligned polling SPI transfers. Status records report
@@ -62,13 +62,13 @@ zero drop count does not independently verify every frame on the wire.
 Host protocol tests:
 
 ```sh
-./tools/test/run_capture_protocol_test.sh
+./tools/test/run_usb_protocol_test.sh
 ```
 
 ## Project Layout
 
 - `main/can/` contains the MCP251xFD driver and CAN manager.
-- `main/capture/` contains the USB transport and record format.
+- `main/usb/` contains the USB transport and record format.
 - `tools/` contains the build script and host tests.
 
 ## Hardware
