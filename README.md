@@ -70,7 +70,7 @@ A port might appear as `/dev/cu.usbmodem101` on macOS or `COM3` on Windows. Make
 
 ## Read the bridge output
 
-Firmware log lines appear with a `[FIRMWARE]` label. On color terminals, errors are red, warnings are yellow, and other firmware messages are cyan. The header shows the connection and CAN receive rates. Utilization and capture counters appear in a right-hand sidebar when the terminal has room, or in a footer on smaller terminals. A dash means a device metric is unavailable.
+Log lines are tagged by source: `[BRIDGE]` for bridge status and diagnostics, `[SERIAL]` for plain-text serial output received before a capture session upgrades (such as boot logs or stock `main` firmware), and `[FIRMWARE]` for framed `DK_LOG` messages during an active session. On color terminals, device errors are red, warnings are yellow, and other device messages are cyan. The header shows the connection state (`Waiting for USB`, `Connected`, `Streaming`, or `Reconnecting`) and CAN receive rates. Utilization and capture counters appear in a right-hand sidebar when the terminal has room, or in a footer on smaller terminals. A dash means a device metric is unavailable.
 
 ### Device Counters (Since Boot)
 

@@ -200,16 +200,20 @@ class UsbStream:
     def reset_input(self):
         self.pending = b''
         self.discarding = False
+        self.plain_buffer = bytearray()
         self.session_id = randbits(64) or 1
         self.session_ready = False
+        self.legacy_active = False
         self.control_due = 0.0
         self.last_activity = None
         self.utilization = None
 
-    def maintain_session(self, usb):
+    def maintain_session(self, usb, on_session_event=None):
         now = time.monotonic()
         if self.session_ready and now - self.last_activity >= 2.5:
             self.reset_input()
+            if on_session_event is not None:
+                on_session_event('timeout')
         if now < self.control_due:
             return
         if not self.session_ready and self.last_activity is not None and now - self.last_activity < 0.5:
@@ -220,28 +224,63 @@ class UsbStream:
             raise OSError('USB session control write incomplete')
         self.control_due = now + (1.0 if self.session_ready else 0.5)
 
-    def feed(self, chunk, firmware_log=None):
-        *records, tail = chunk.split(b'\0')
-        if not records:
-            self.pending = self.append(tail)
+    def _consume_plain(self, data, serial_log):
+        if serial_log is None or not data:
             return
-        records[0] = self.append(records[0])
-        for wire in records:
+        self.plain_buffer.extend(data)
+        if len(self.plain_buffer) > 4096:
+            del self.plain_buffer[:-4096]
+        while True:
+            newline = self.plain_buffer.find(b'\n')
+            if newline == -1:
+                break
+            raw_line = bytes(self.plain_buffer[:newline])
+            del self.plain_buffer[:newline + 1]
+            try:
+                text = raw_line.decode('utf-8')
+            except UnicodeDecodeError:
+                continue
+            cleaned = ANSI_CSI.sub('', text).rstrip('\r')
+            if not cleaned.strip():
+                continue
+            if any(char != '\t' and not char.isprintable() for char in cleaned):
+                continue
+            serial_log(cleaned)
+
+    def feed(self, chunk, firmware_log=None, serial_log=None, on_session_event=None):
+        *parts, tail = chunk.split(b'\0')
+        if not parts:
+            self.pending = self.append(tail)
+            if not self.session_ready and not self.legacy_active:
+                self._consume_plain(tail, serial_log)
+            return
+        for index, piece in enumerate(parts):
+            wire = self.append(piece) if index == 0 else piece
             if self.discarding or len(wire) > MAX_ENCODED:
                 if self.session_ready or self.last_activity is not None:
                     self.invalid += 1
+                else:
+                    self._consume_plain(piece, serial_log)
+                    self.plain_buffer.clear()
                 self.discarding = False
             elif wire:
                 record = decode(wire)
                 if record is None:
                     if self.session_ready or self.last_activity is not None:
                         self.invalid += 1
+                    else:
+                        self._consume_plain(piece, serial_log)
+                        self.plain_buffer.clear()
                 else:
-                    frame = self.accept(record, firmware_log)
+                    frame = self.accept(record, firmware_log, on_session_event)
                     if frame is not None:
                         yield frame
+            elif not self.session_ready and not self.legacy_active:
+                self.plain_buffer.clear()
         self.pending = b''
         self.pending = self.append(tail)
+        if not self.session_ready and not self.legacy_active:
+            self._consume_plain(tail, serial_log)
 
     def append(self, chunk):
         if self.discarding or len(self.pending) + len(chunk) > MAX_ENCODED:
@@ -249,15 +288,23 @@ class UsbStream:
             return b''
         return self.pending + chunk
 
-    def accept(self, record, firmware_log=None):
+    def accept(self, record, firmware_log=None, on_session_event=None):
         kind, bus, boot, sequence, timestamp, payload = record
         if kind == SESSION:
             if not self.session_ready and payload == SESSION_READY and timestamp == self.session_id:
                 self.session_ready = True
+                self.plain_buffer.clear()
                 self.last_activity = time.monotonic()
                 self.control_due = self.last_activity + 1.0
                 self.sequences = [None, None]
+                if on_session_event is not None:
+                    on_session_event('ready')
             return
+        if kind in (FRAME, STATUS) and not self.session_ready and not self.legacy_active:
+            self.legacy_active = True
+            self.plain_buffer.clear()
+            if on_session_event is not None:
+                on_session_event('legacy')
         if kind in (FRAME, STATUS) or self.session_ready:
             self.last_activity = time.monotonic()
         device_ns = timestamp * 1000
@@ -316,6 +363,7 @@ class TerminalStatus:
         self.drawn_size = None
         self.drawn_header = []
         self.firmware_colors = {}
+        self.recent_serial_lines = deque(maxlen=64)
         self.enabled = bool(enabled and curses is not None
                             and sys.stdin.isatty() and sys.stdout.isatty()
                             and os.environ.get('TERM', 'dumb') != 'dumb')
@@ -559,17 +607,39 @@ class TerminalStatus:
         if redraw:
             self._draw()
 
-    def firmware_log(self, message):
+    def bridge_log(self, message, redraw=True):
+        self.log(f'[BRIDGE] {message}', redraw=redraw)
+
+    def _clean_device_lines(self, message):
         message = ANSI_CSI.sub('', message).replace('\r\n', '\n').rstrip('\n')
         message = ''.join(char for char in message.replace('\t', '    ')
                           if char == '\n' or char.isprintable())
         level = 'I'
+        lines = []
         for line in message.splitlines():
             severity = re.match(r'^([EWIDV]) +\(', line)
             if severity:
                 level = severity[1]
             style = self.firmware_colors.get(level, self.firmware_colors.get('I', 0))
+            lines.append((line, style))
+        return lines
+
+    def serial_log(self, message):
+        for line, style in self._clean_device_lines(message):
+            self.recent_serial_lines.append(line)
+            self.log(f'[SERIAL] {line}', redraw=False, style=style)
+
+    def firmware_log(self, message):
+        for line, style in self._clean_device_lines(message):
+            try:
+                self.recent_serial_lines.remove(line)
+                continue
+            except ValueError:
+                pass
             self.log(f'[FIRMWARE] {line}', redraw=False, style=style)
+
+    def reset_serial_dedup(self):
+        self.recent_serial_lines.clear()
 
     def set_state(self, state, port=None):
         if state != self.state:
@@ -584,7 +654,7 @@ class TerminalStatus:
     def report_late_drops(self):
         total = self.reorder.late_dropped
         if total != self.reported_late_drops:
-            self.log(f'Late Frames Dropped: +{total - self.reported_late_drops:,} ({total:,} total).')
+            self.bridge_log(f'Late Frames Dropped: +{total - self.reported_late_drops:,} ({total:,} total).')
             self.reported_late_drops = total
 
     def update(self):
@@ -621,11 +691,11 @@ class TerminalStatus:
 
         self.report_late_drops()
         if new_restarts:
-            self.log(f'DashKit reboot detected ({stream.restarts:,} total).')
+            self.bridge_log(f'DashKit reboot detected ({stream.restarts:,} total).')
         if sum(new_gaps) or new_invalid:
-            self.log(f'CAN/USB warning: +{sum(new_gaps):,} sequence gaps '
-                     f'(B0 +{new_gaps[0]:,}, B1 +{new_gaps[1]:,}), '
-                     f'+{new_invalid:,} invalid records.')
+            self.bridge_log(f'CAN/USB warning: +{sum(new_gaps):,} sequence gaps '
+                            f'(B0 +{new_gaps[0]:,}, B1 +{new_gaps[1]:,}), '
+                            f'+{new_invalid:,} invalid records.')
         for bus, values in enumerate(stream.status):
             if values is None:
                 self.device_drops[bus] = None
@@ -635,8 +705,8 @@ class TerminalStatus:
             increments = [max(0, new - old) for new, old in zip(current, previous)] \
                 if previous is not None else list(current)
             if any(increments):
-                self.log(f'Bus {bus}: +{increments[0]:,} capture queue drops, '
-                         f'+{increments[1]:,} CAN controller FIFO overflows.')
+                self.bridge_log(f'Bus {bus}: +{increments[0]:,} capture queue drops, '
+                                f'+{increments[1]:,} CAN controller FIFO overflows.')
             self.device_drops[bus] = current
         if stream.usb_aborts is None:
             self.device_aborts = None
@@ -644,7 +714,7 @@ class TerminalStatus:
             previous_aborts = self.device_aborts or 0
             new_aborts = max(0, stream.usb_aborts - previous_aborts)
             if new_aborts:
-                self.log(f'DashKit USB Write Aborts: +{new_aborts:,}.')
+                self.bridge_log(f'DashKit USB Write Aborts: +{new_aborts:,}.')
             self.device_aborts = stream.usb_aborts
         if not self.enabled and stream.utilization is not None and now - stream.utilization_time < 3.0:
             for group in self._metric_groups():
@@ -695,10 +765,10 @@ def run(args):
                 publisher.send(event.to_bytes())
 
         try:
-            status.log('DashKit USB Serial -> Cabana / ZMQ')
-            status.log(f'Publishing CAN at {endpoint}')
-            status.log(f'USB port: {args.port or "auto-detect"} | Baud: {args.baud:,}')
-            status.log('RX frame rates refresh every second. Ctrl+C to stop.')
+            status.bridge_log('DashKit USB Serial -> Cabana / ZMQ')
+            status.bridge_log(f'Publishing CAN at {endpoint}')
+            status.bridge_log(f'USB port: {args.port or "auto-detect"} | Baud: {args.baud:,}')
+            status.bridge_log('RX frame rates refresh every second. Ctrl+C to stop.')
             status.log('')
             connected_once = False
             while True:
@@ -706,11 +776,25 @@ def run(args):
                     port = args.port or detect_port(list_ports.comports())
                     with serial.Serial(port, args.baud, timeout=0.1, write_timeout=0.1) as usb:
                         connected_once = True
-                        status.set_state('Streaming', port)
-                        status.log(f'USB connected: {port}')
+                        status.reset_serial_dedup()
+                        status.set_state('Connected', port)
+                        status.bridge_log(f'USB connected: {port}')
+
+                        def on_session_event(event):
+                            if event == 'ready':
+                                status.set_state('Streaming', port)
+                                status.bridge_log('USB capture session active.')
+                            elif event == 'legacy':
+                                status.set_state('Streaming', port)
+                                status.bridge_log('USB capture stream active (legacy firmware).')
+                            elif event == 'timeout':
+                                status.reset_serial_dedup()
+                                status.set_state('Connected', port)
+                                status.bridge_log('USB capture session timed out; restarting session.')
+
                         try:
                             while True:
-                                stream.maintain_session(usb)
+                                stream.maintain_session(usb, on_session_event)
                                 waiting = usb.in_waiting
                                 if not waiting:
                                     timeout = 0.1
@@ -721,7 +805,8 @@ def run(args):
                                         usb.timeout = timeout
                                 chunk = usb.read(min(waiting, 65536) or 1)
                                 now_ns = time.monotonic_ns()
-                                for frame in stream.feed(chunk, status.firmware_log):
+                                for frame in stream.feed(chunk, status.firmware_log,
+                                                         status.serial_log, on_session_event):
                                     reorder.push(frame, now_ns)
                                 publish_ready(now_ns)
                                 status.update()
@@ -738,8 +823,9 @@ def run(args):
                             status.report_late_drops()
                 except (serial.SerialException, OSError) as error:
                     stream.reset_input()
+                    status.reset_serial_dedup()
                     status.set_state('Reconnecting' if connected_once else 'Waiting for USB')
-                    status.log(f'Serial unavailable ({error}). Retrying in two seconds.')
+                    status.bridge_log(f'Serial unavailable ({error}). Retrying in two seconds.')
                     time.sleep(2)
         finally:
             status.close()

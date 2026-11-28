@@ -55,24 +55,63 @@ class FrameReorderTest(unittest.TestCase):
 
 
 class UsbStreamUpgradeTest(unittest.TestCase):
-    def test_plain_text_before_session_ready_does_not_count_as_invalid(self):
+    def test_plain_text_before_session_ready_displays_and_upgrades_cleanly(self):
         stream = UsbStream()
-        logs = []
-        plain = b'I (123) main: DashKit firmware starting...\r\n' * 10
+        firmware_logs = []
+        serial_logs = []
+        events = []
+        plain = (
+            b'I (100) boot: ESP-IDF\r\n'
+            b'I (123) main: DashKit firmware starting...\r\n'
+            b'\x01\x02\x03not-printable\n'
+        )
         ready = encode_record(SESSION, 0, 0x12345678, 0, stream.session_id, bytes([SESSION_READY]))
         log_record = encode_record(LOG, 0, 0x12345678, 0, 500, b'I (500) main: ready\n')
         frame_record = encode_record(FRAME, 0, 0x12345678, 1, 1000, struct.pack('<IB', 0x123, 2) + b'\xaa\xbb')
 
-        frames = list(stream.feed(plain + ready + log_record + frame_record, logs.append))
+        # Split plain text across chunks to verify line buffering.
+        list(stream.feed(plain[:15], firmware_logs.append, serial_logs.append, events.append))
+        frames = list(stream.feed(
+            plain[15:] + ready + log_record + frame_record,
+            firmware_logs.append, serial_logs.append, events.append,
+        ))
         self.assertTrue(stream.session_ready)
         self.assertEqual(stream.invalid, 0)
-        self.assertEqual(logs, ['I (500) main: ready\n'])
+        self.assertEqual(events, ['ready'])
+        self.assertEqual(serial_logs, [
+            'I (100) boot: ESP-IDF',
+            'I (123) main: DashKit firmware starting...',
+        ])
+        self.assertEqual(firmware_logs, ['I (500) main: ready\n'])
         self.assertEqual(len(frames), 1)
         self.assertEqual(frames[0][1:], (0, 0x123, b'\xaa\xbb'))
 
         # Corrupt data after the session is active still increments invalid.
-        list(stream.feed(b'not-a-valid-frame\0', logs.append))
+        list(stream.feed(b'not-a-valid-frame\0', firmware_logs.append, serial_logs.append, events.append))
         self.assertEqual(stream.invalid, 1)
+
+    def test_terminal_status_tags_and_deduplicates_replayed_startup_logs(self):
+        stream = UsbStream()
+        reorder = FrameReorder()
+        status = TerminalStatus(stream, reorder, enabled=False)
+        captured = []
+        status.log = lambda msg, redraw=True, style=0: captured.append(msg)
+
+        status.bridge_log('USB connected: /dev/cu.usbmodem101')
+        status.serial_log('I (123) main: DashKit firmware starting...')
+        status.bridge_log('USB capture session active.')
+        # Exact replay from DK_LOG history is skipped once; a second occurrence prints.
+        status.firmware_log('I (123) main: DashKit firmware starting...\n')
+        status.firmware_log('I (123) main: DashKit firmware starting...\n')
+        status.firmware_log('I (500) usb: Capture session started\n')
+
+        self.assertEqual(captured, [
+            '[BRIDGE] USB connected: /dev/cu.usbmodem101',
+            '[SERIAL] I (123) main: DashKit firmware starting...',
+            '[BRIDGE] USB capture session active.',
+            '[FIRMWARE] I (123) main: DashKit firmware starting...',
+            '[FIRMWARE] I (500) usb: Capture session started',
+        ])
 
 
 if __name__ == '__main__':
