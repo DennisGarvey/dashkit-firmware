@@ -1,5 +1,5 @@
-#include "usb_capture.h"
-#include "capture_protocol.h"
+#include "usb_serial.h"
+#include "usb_protocol.h"
 #include "board.h"
 #include <stdatomic.h>
 #include "can_manager.h"
@@ -36,7 +36,7 @@ static atomic_uint s_spi_bits[2];
 static atomic_uint s_serial_bytes;
 static uint32_t s_can_nominal_bits[2], s_can_data_bits[2];
 
-void usb_capture_account_spi(uint8_t bus_id, uint32_t clock_bits)
+void usb_serial_account_spi(uint8_t bus_id, uint32_t clock_bits)
 {
     if (bus_id < 2) atomic_fetch_add_explicit(&s_spi_bits[bus_id], clock_bits, memory_order_relaxed);
 }
@@ -65,7 +65,7 @@ static void account_can_frame(uint8_t bus, const can_frame_t *frame)
 static TaskHandle_t s_capture_task;
 static QueueHandle_t s_usb_output_queue;
 
-void usb_capture_notify_tx_event(void)
+void usb_serial_notify_tx_event(void)
 {
     if (s_capture_task) xTaskNotifyGive(s_capture_task);
 }
@@ -103,7 +103,7 @@ static struct {
     uint32_t tx_count, tx_max, arbitration_losses;
 } s_tx_latency[2];
 
-int usb_capture_automatic_sid(uint8_t bus_id)
+int usb_serial_automatic_sid(uint8_t bus_id)
 {
     int sid = -1;
     portENTER_CRITICAL(&s_repeat_lock);
@@ -170,10 +170,10 @@ static void observe_repeat(const can_tagged_frame_t *received, uint32_t generati
         if (s_repeat.recent_rx_count < 32) ++s_repeat.recent_rx_count;
     }
     portEXIT_CRITICAL(&s_repeat_lock);
-    if (wake) usb_capture_notify_tx_event();
+    if (wake) usb_serial_notify_tx_event();
 }
 
-void usb_capture_overflow(uint8_t bus_id)
+void usb_serial_overflow(uint8_t bus_id)
 {
     if (bus_id > 1) return;
     portENTER_CRITICAL(&s_lock);
@@ -181,7 +181,7 @@ void usb_capture_overflow(uint8_t bus_id)
     portEXIT_CRITICAL(&s_lock);
 }
 
-void usb_capture_submit(const can_tagged_frame_t *frame)
+void usb_serial_submit(const can_tagged_frame_t *frame)
 {
     if (!s_queue || frame->bus_id > 1) return;
     const uint32_t generation = atomic_load_explicit(&s_capture_generation, memory_order_relaxed);
@@ -327,7 +327,7 @@ static void write_can_frame(uint8_t type, uint8_t bus, uint32_t sequence,
 
 static atomic_bool s_tx_ready;
 
-void usb_capture_enable_tx(void)
+void usb_serial_enable_tx(void)
 {
     atomic_store(&s_tx_ready, true);
 }
@@ -801,7 +801,7 @@ static void capture_task(void *arg)
     }
 }
 
-esp_err_t usb_capture_init(void)
+esp_err_t usb_serial_init(void)
 {
     usb_serial_jtag_driver_config_t config = {
         .tx_buffer_size = 16384,

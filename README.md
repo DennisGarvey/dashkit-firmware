@@ -102,7 +102,7 @@ their selector bits. Both modes can be cancelled before their duration ends.
 ## Project Layout
 
 - `main/can/` contains the MCP251xFD driver and CAN manager.
-- `main/capture/` contains the USB transport and record format.
+- `main/usb/` contains the USB transport and record format.
 - `tools/` contains the build script and host tests.
 
 ## Hardware

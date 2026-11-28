@@ -64,8 +64,8 @@ jobs:
           bash tools/build_capture.sh
           ccache -s
 
-      - name: Run capture protocol and CAN receive tests
-        run: bash tools/test/run_capture_protocol_test.sh
+      - name: Run USB protocol and CAN receive tests
+        run: bash tools/test/run_usb_protocol_test.sh
 
       - name: Upload firmware binaries
         uses: actions/upload-artifact@v4

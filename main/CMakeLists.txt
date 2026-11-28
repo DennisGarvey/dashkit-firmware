@@ -5,8 +5,8 @@ idf_component_register(
         "can/mcp251xfd.c"
         "can/mcp251xfd_classic_rx.c"
         "can/can_manager.c"
-        "capture/usb_capture.c"
-    INCLUDE_DIRS "." "can" "capture"
+        "usb/usb_serial.c"
+    INCLUDE_DIRS "." "can" "usb"
     REQUIRES
         esp_driver_gpio
         esp_driver_spi

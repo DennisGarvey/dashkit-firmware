@@ -1,7 +1,7 @@
 #include "mcp251xfd_rx_clock.h"
 #include "mcp251xfd.h"
 #include "mcp251xfd_classic_rx.h"
-#include "usb_capture.h"
+#include "usb_serial.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -140,7 +140,7 @@ static esp_err_t spi_write_reg(mcp251xfd_ctx_t *ctx, uint16_t addr, const uint8_
     };
     esp_err_t err = spi_device_polling_transmit(ctx->spi_dev, &t);
     xSemaphoreGive(ctx->spi_mutex);
-    if (err == ESP_OK) usb_capture_account_spi(ctx->bus_id, (len + 2) * 8);
+    if (err == ESP_OK) usb_serial_account_spi(ctx->bus_id, (len + 2) * 8);
     return err;
 }
 
@@ -156,7 +156,7 @@ static esp_err_t spi_read_reg(mcp251xfd_ctx_t *ctx, uint16_t addr, uint8_t *data
     esp_err_t err = spi_device_polling_transmit(ctx->spi_dev, &t);
     if (err == ESP_OK) memcpy(data, ctx->spi_rx, len);
     xSemaphoreGive(ctx->spi_mutex);
-    if (err == ESP_OK) usb_capture_account_spi(ctx->bus_id, (len + 2) * 8);
+    if (err == ESP_OK) usb_serial_account_spi(ctx->bus_id, (len + 2) * 8);
     return err;
 }
 
@@ -331,7 +331,7 @@ static void classic_deliver(void *io, const can_frame_t *frame, uint32_t counter
 static void classic_overflow(void *io)
 {
     mcp251xfd_ctx_t *ctx = io;
-    usb_capture_overflow(ctx->bus_id);
+    usb_serial_overflow(ctx->bus_id);
 }
 
 static esp_err_t configure_fifos(mcp251xfd_ctx_t *ctx)
@@ -366,7 +366,7 @@ static void IRAM_ATTR gpio_isr_handler(void *arg)
 static void read_rx_fifo(mcp251xfd_ctx_t *ctx, uint32_t pending)
 {
     if (!atomic_load(&ctx->classic_rx_ready) || !ctx->running ||
-        !mcp251xfd_classic_drain_pending(&ctx->classic_rx, usb_capture_automatic_sid(ctx->bus_id), pending))
+        !mcp251xfd_classic_drain_pending(&ctx->classic_rx, usb_serial_automatic_sid(ctx->bus_id), pending))
         return;
 
     // Give the other controller a scheduling opportunity between chunks.
@@ -375,7 +375,7 @@ static void read_rx_fifo(mcp251xfd_ctx_t *ctx, uint32_t pending)
         sample_rx_clock(ctx);
         taskYIELD();
     } while (ctx->running &&
-             mcp251xfd_classic_drain(&ctx->classic_rx, usb_capture_automatic_sid(ctx->bus_id)));
+             mcp251xfd_classic_drain(&ctx->classic_rx, usb_serial_automatic_sid(ctx->bus_id)));
 }
 
 static void rx_task(void *arg)
@@ -401,7 +401,7 @@ static void rx_task(void *arg)
         uint8_t flags[8];
         if (spi_read_reg(ctx, REG_C1INT, flags, sizeof(flags)) == ESP_OK) {
             const uint32_t intflag = read_le32(flags);
-            if (intflag & (C1INT_TEFIF | C1INT_TXATIF)) usb_capture_notify_tx_event();
+            if (intflag & (C1INT_TEFIF | C1INT_TXATIF)) usb_serial_notify_tx_event();
             const uint32_t pending = read_le32(flags + 4);
             if (pending) read_rx_fifo(ctx, pending);
         }
