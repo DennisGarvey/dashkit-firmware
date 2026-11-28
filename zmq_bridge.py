@@ -152,25 +152,41 @@ def decode(wire):
 
 
 REORDER_NS = 10_000_000
+IDLE_FLUSH_NS = 50_000_000
 
 
 class FrameReorder:
     def __init__(self):
         self.pending = []
         self.order = 0
+        self.newest_source_ns = 0
+        self.last_push_ns = None
         self.last_source_ns = 0
         self.last_published_ns = 0
         self.late_dropped = 0
 
     def push(self, frame, now_ns):
         timestamp, *_ = frame
-        heappush(self.pending, (timestamp, self.order, now_ns + REORDER_NS, frame))
+        heappush(self.pending, (timestamp, self.order, frame))
         self.order += 1
+        if timestamp > self.newest_source_ns:
+            self.newest_source_ns = timestamp
+        self.last_push_ns = now_ns
+
+    def next_timeout(self, now_ns):
+        if not self.pending or self.last_push_ns is None:
+            return 0.1
+        remaining = self.last_push_ns + IDLE_FLUSH_NS - now_ns
+        return max(0.0, remaining / 1e9)
 
     def ready(self, now_ns, flush=False):
+        idle = (
+            self.last_push_ns is not None
+            and now_ns - self.last_push_ns >= IDLE_FLUSH_NS
+        )
         while self.pending:
-            timestamp, _, deadline, frame = self.pending[0]
-            if not flush and now_ns < deadline:
+            timestamp, _, frame = self.pending[0]
+            if not flush and not idle and self.newest_source_ns - timestamp < REORDER_NS:
                 break
             heappop(self.pending)
             if timestamp < self.last_source_ns:
@@ -733,6 +749,20 @@ class TerminalStatus:
             self.enabled = False
 
 
+def read_usb_chunk(usb, timeout):
+    waiting = usb.in_waiting
+    if waiting:
+        return usb.read(min(waiting, 65536))
+    if usb.timeout != timeout:
+        usb.timeout = timeout
+    chunk = usb.read(1)
+    if chunk:
+        waiting = usb.in_waiting
+        if waiting:
+            chunk += usb.read(min(waiting, 65535))
+    return chunk
+
+
 def run(args):
     address = tailscale_ip() if args.tailscale else args.bind
     import capnp
@@ -795,15 +825,8 @@ def run(args):
                         try:
                             while True:
                                 stream.maintain_session(usb, on_session_event)
-                                waiting = usb.in_waiting
-                                if not waiting:
-                                    timeout = 0.1
-                                    if reorder.pending:
-                                        deadline = reorder.pending[0][2]
-                                        timeout = max(0.0, (deadline - time.monotonic_ns()) / 1e9)
-                                    if usb.timeout != timeout:
-                                        usb.timeout = timeout
-                                chunk = usb.read(min(waiting, 65536) or 1)
+                                timeout = min(0.1, reorder.next_timeout(time.monotonic_ns()))
+                                chunk = read_usb_chunk(usb, timeout)
                                 now_ns = time.monotonic_ns()
                                 for frame in stream.feed(chunk, status.firmware_log,
                                                          status.serial_log, on_session_event):

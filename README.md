@@ -2,10 +2,11 @@
 
 Run `zmq_bridge.py` on the machine connected to DashKit over USB. It publishes received CAN frames on the standard Cabana ZMQ `can` endpoint, preserving the bus number, CAN ID, and payload. Cabana uses its built-in ZMQ input. Firmware logs and device metrics are displayed in the bridge terminal.
 
-The bridge buffers frames for at least 10 ms while streaming. It drops frames
-whose device timestamps are older than a timestamp already published and
-increments **Late Frames Dropped**. Frames with equal timestamps are retained
-and published at least one nanosecond apart for upstream Cabana.
+The bridge holds frames behind a 10 ms device-timestamp reorder window while
+streaming (flushing after 50 ms if the bus goes quiet). It drops frames whose
+device timestamps are older than a timestamp already published and increments
+**Late Frames Dropped**. Frames with equal timestamps are retained and
+published at least one nanosecond apart for upstream Cabana.
 
 ## Requirements
 
